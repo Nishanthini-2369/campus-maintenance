@@ -6,6 +6,14 @@ import { Navbar } from "@/components/navbar"
 import { Button } from "@/components/ui/button"
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
 import { Badge } from "@/components/ui/badge"
+import { Textarea } from "@/components/ui/textarea"
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog"
 import { useToast } from "@/hooks/use-toast"
 import { createClient } from "@/lib/supabase"
 import { getCurrentUser } from "@/lib/auth"
@@ -46,6 +54,9 @@ export default function TechnicianDashboard() {
   const [messages, setMessages] = useState<Message[]>([])
   const [technicianInfo, setTechnicianInfo] = useState<TechnicianInfo | null>(null)
   const [loading, setLoading] = useState(false)
+  const [rejectDialogOpen, setRejectDialogOpen] = useState(false)
+  const [rejectReason, setRejectReason] = useState("")
+  const [activeMessageId, setActiveMessageId] = useState<string | null>(null)
   const { toast } = useToast()
 
   const supabase = createClient()
@@ -128,6 +139,127 @@ export default function TechnicianDashboard() {
       })
     } else {
       fetchMessages()
+    }
+
+    setLoading(false)
+  }
+
+  const acceptTask = async (message: Message) => {
+    if (!message.reports) return
+    setLoading(true)
+
+    // Move report to in_progress
+    const { error: reportErr } = await supabase
+      .from("reports")
+      .update({ status: "in_progress", updated_at: new Date().toISOString() })
+      .eq("id", message.reports.id)
+
+    const user = getCurrentUser()
+    if (!user) {
+      setLoading(false)
+      toast({ title: "Error", description: "User not authenticated", variant: "destructive" })
+      return
+    }
+
+    // Reply back to controller
+    const { error: msgErr } = await supabase.from("messages").insert({
+      from_user_id: user.id,
+      to_user_id: message.from_user_id,
+      report_id: message.reports.id,
+      message: `Technician Response: Accepted task for ${message.reports.rooms.name} - Block ${message.reports.rooms.blocks.name}.` ,
+      status: "sent",
+    })
+
+    if (reportErr || msgErr) {
+      toast({ title: "Error", description: "Failed to accept task", variant: "destructive" })
+    } else {
+      toast({ title: "Accepted", description: "Task accepted and controller notified" })
+      await markMessageAsRead(message.id)
+      await fetchMessages()
+    }
+
+    setLoading(false)
+  }
+
+  const completeTask = async (message: Message) => {
+    if (!message.reports) return
+    setLoading(true)
+
+    // Move report to solved
+    const { error: reportErr } = await supabase
+      .from("reports")
+      .update({ status: "solved", updated_at: new Date().toISOString() })
+      .eq("id", message.reports.id)
+
+    const user = getCurrentUser()
+    if (!user) {
+      setLoading(false)
+      toast({ title: "Error", description: "User not authenticated", variant: "destructive" })
+      return
+    }
+
+    // Reply back to controller
+    const { error: msgErr } = await supabase.from("messages").insert({
+      from_user_id: user.id,
+      to_user_id: message.from_user_id,
+      report_id: message.reports.id,
+      message: `Technician Response: Completed task for ${message.reports.rooms.name} - Block ${message.reports.rooms.blocks.name}.`,
+      status: "sent",
+    })
+
+    if (reportErr || msgErr) {
+      toast({ title: "Error", description: "Failed to mark task completed", variant: "destructive" })
+    } else {
+      toast({ title: "Completed", description: "Task completed and controller notified" })
+      await markMessageAsRead(message.id)
+      await fetchMessages()
+    }
+
+    setLoading(false)
+  }
+
+  const openRejectDialog = (message: Message) => {
+    setActiveMessageId(message.id)
+    setRejectReason("")
+    setRejectDialogOpen(true)
+  }
+
+  const rejectTask = async () => {
+    const message = messages.find((m) => m.id === activeMessageId)
+    if (!message || !message.reports) return
+    setLoading(true)
+
+    // Move report back to pending (unaccepted)
+    const { error: reportErr } = await supabase
+      .from("reports")
+      .update({ status: "pending", updated_at: new Date().toISOString() })
+      .eq("id", message.reports.id)
+
+    const user = getCurrentUser()
+    if (!user) {
+      setLoading(false)
+      toast({ title: "Error", description: "User not authenticated", variant: "destructive" })
+      return
+    }
+
+    // Reply back to controller with reason
+    const { error: msgErr } = await supabase.from("messages").insert({
+      from_user_id: user.id,
+      to_user_id: message.from_user_id,
+      report_id: message.reports.id,
+      message: `Technician Response: Unable to take this task. Reason: ${rejectReason || "No reason provided"}.`,
+      status: "sent",
+    })
+
+    if (reportErr || msgErr) {
+      toast({ title: "Error", description: "Failed to reject task", variant: "destructive" })
+    } else {
+      toast({ title: "Rejected", description: "Rejection sent to controller" })
+      await markMessageAsRead(message.id)
+      await fetchMessages()
+      setRejectDialogOpen(false)
+      setRejectReason("")
+      setActiveMessageId(null)
     }
 
     setLoading(false)
@@ -336,14 +468,31 @@ export default function TechnicianDashboard() {
                             <p className="text-gray-700 whitespace-pre-wrap">{message.message}</p>
                           </div>
 
-                          {message.status === "sent" && (
-                            <div className="flex justify-end">
-                              <Button size="sm" onClick={() => markMessageAsRead(message.id)} disabled={loading}>
+                          <div className="flex flex-wrap gap-2 justify-end">
+                            {message.status === "sent" && (
+                              <Button size="sm" variant="outline" onClick={() => markMessageAsRead(message.id)} disabled={loading}>
                                 <CheckCircle className="h-4 w-4 mr-1" />
                                 {loading ? "Marking..." : "Mark as Read"}
                               </Button>
-                            </div>
-                          )}
+                            )}
+
+                            {message.reports?.status === "pending" && (
+                              <>
+                                <Button size="sm" onClick={() => acceptTask(message)} disabled={loading}>
+                                  {loading ? "Accepting..." : "Accept Task"}
+                                </Button>
+                                <Button size="sm" variant="destructive" onClick={() => openRejectDialog(message)} disabled={loading}>
+                                  Reject Task
+                                </Button>
+                              </>
+                            )}
+
+                            {message.reports?.status === "in_progress" && (
+                              <Button size="sm" onClick={() => completeTask(message)} disabled={loading}>
+                                {loading ? "Completing..." : "Mark Completed"}
+                              </Button>
+                            )}
+                          </div>
                         </div>
                       ))
                     )}
@@ -354,6 +503,33 @@ export default function TechnicianDashboard() {
           </div>
         </div>
       </div>
+      {/* Reject reason dialog */}
+      <Dialog open={rejectDialogOpen} onOpenChange={setRejectDialogOpen}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>Reject Task</DialogTitle>
+            <DialogDescription>
+              Provide a reason for rejecting this task. The controller will be notified.
+            </DialogDescription>
+          </DialogHeader>
+          <div className="space-y-3">
+            <Textarea
+              value={rejectReason}
+              onChange={(e) => setRejectReason(e.target.value)}
+              placeholder="Enter reason (e.g., currently busy, not my area, lack of tools, etc.)"
+              rows={4}
+            />
+            <div className="flex justify-end gap-2">
+              <Button variant="outline" onClick={() => setRejectDialogOpen(false)}>
+                Cancel
+              </Button>
+              <Button onClick={rejectTask} disabled={loading || !activeMessageId}>
+                {loading ? "Sending..." : "Send Rejection"}
+              </Button>
+            </div>
+          </div>
+        </DialogContent>
+      </Dialog>
     </AuthGuard>
   )
 }

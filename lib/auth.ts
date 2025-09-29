@@ -38,6 +38,21 @@ export async function signIn(username: string, password: string): Promise<User |
 }
 
 export function signOut() {
+  // Prevent sign-out for controller and technician roles
+  try {
+    if (typeof window !== "undefined") {
+      const userStr = localStorage.getItem("user")
+      if (userStr) {
+        const u = JSON.parse(userStr) as User
+        if (u && (u.role === "controller" || u.role === "technician")) {
+          return
+        }
+      }
+    }
+  } catch {
+    // fallthrough to removal if parsing fails
+  }
+
   localStorage.removeItem("user")
 }
 

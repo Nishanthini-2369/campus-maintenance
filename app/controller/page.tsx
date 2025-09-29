@@ -12,7 +12,7 @@ import { Badge } from "@/components/ui/badge"
 import { useToast } from "@/hooks/use-toast"
 import { createClient } from "@/lib/supabase"
 import { getCurrentUser } from "@/lib/auth"
-import { AlertTriangle, CheckCircle, Clock, Send, User, MapPin } from "lucide-react"
+import { AlertTriangle, CheckCircle, Clock, Send, User, MapPin, MessageSquare } from "lucide-react"
 import {
   Dialog,
   DialogContent,
@@ -64,12 +64,27 @@ export default function ControllerDashboard() {
   const [loading, setLoading] = useState(false)
   const [messageDialogOpen, setMessageDialogOpen] = useState(false)
   const { toast } = useToast()
+  const [messages, setMessages] = useState<Array<{
+    id: string
+    from_user_id: string
+    message: string
+    status: string
+    created_at: string
+    reports: {
+      id: string
+      issue_type: string
+      status: string
+      rooms: { name: string; type: string; floor: number; blocks: { name: string } }
+    } | null
+    users: { username: string }
+  }>>([])
 
   const supabase = createClient()
 
   useEffect(() => {
     fetchReports()
     fetchTechnicians()
+    fetchMessages()
   }, [])
 
   const fetchReports = async () => {
@@ -155,6 +170,55 @@ export default function ControllerDashboard() {
     setLoading(false)
   }
 
+  const fetchMessages = async () => {
+    const user = getCurrentUser()
+    if (!user) return
+
+    const { data, error } = await supabase
+      .from("messages")
+      .select(
+        `
+        *,
+        reports (
+          id,
+          issue_type,
+          status,
+          rooms (
+            name,
+            type,
+            floor,
+            blocks (
+              name
+            )
+          )
+        ),
+        users!messages_from_user_id_fkey (
+          username
+        )
+      `,
+      )
+      .eq("to_user_id", getCurrentUser()?.id as string)
+      .order("created_at", { ascending: false })
+
+    if (error) {
+      toast({ title: "Error", description: "Failed to fetch messages", variant: "destructive" })
+      return
+    }
+
+    setMessages(data || [])
+  }
+
+  const markMessageAsRead = async (messageId: string) => {
+    setLoading(true)
+    const { error } = await supabase.from("messages").update({ status: "read" }).eq("id", messageId)
+    if (error) {
+      toast({ title: "Error", description: "Failed to mark message as read", variant: "destructive" })
+    } else {
+      await fetchMessages()
+    }
+    setLoading(false)
+  }
+
   const sendMessageToTechnician = async () => {
     if (!selectedReport || !selectedTechnician || !message.trim()) {
       toast({
@@ -219,6 +283,21 @@ export default function ControllerDashboard() {
         title: "OK",
         description: `Message sent successfully to ${technician.name}`,
       })
+      // Fire a push notification to the technician's device
+      try {
+        await fetch("/api/push/send", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            to_user_id: technician.user_id,
+            title: "New Task Assigned",
+            body: `${selectedReport.rooms.name} - Block ${selectedReport.rooms.blocks.name}: ${selectedReport.issue_type}`,
+            url: "/technician",
+          }),
+        })
+      } catch (_) {
+        // ignore push errors
+      }
       setMessage("")
       setSelectedTechnician("")
       setMessageDialogOpen(false)
@@ -474,6 +553,87 @@ export default function ControllerDashboard() {
                           </Dialog>
                         </div>
                       </div>
+                    </div>
+                  ))
+                )}
+              </div>
+            </CardContent>
+          </Card>
+
+          {/* Messages from Technicians */}
+          <Card className="mt-6">
+            <CardHeader>
+              <CardTitle className="flex items-center space-x-2">
+                <MessageSquare className="h-5 w-5" />
+                <span>Messages from Technicians</span>
+              </CardTitle>
+              <CardDescription>Accept/Reject/Completion updates sent by technicians</CardDescription>
+            </CardHeader>
+            <CardContent>
+              <div className="space-y-4">
+                {messages.length === 0 ? (
+                  <p className="text-gray-500 text-center py-8">No messages received yet</p>
+                ) : (
+                  messages.map((m) => (
+                    <div
+                      key={m.id}
+                      className={`border rounded-lg p-4 ${m.status === "sent" ? "border-blue-200 bg-blue-50" : "border-gray-200 bg-white"}`}
+                    >
+                      <div className="flex items-start justify-between mb-3">
+                        <div className="flex items-center space-x-3">
+                          <div className="flex items-center space-x-2">
+                            <User className="h-4 w-4 text-gray-500" />
+                            <span className="font-medium text-gray-900">From: {m.users.username}</span>
+                          </div>
+                          <Badge className={m.status === "read" ? "bg-gray-100 text-gray-800" : "bg-blue-100 text-blue-800"}>
+                            {m.status === "sent" ? "New" : "Read"}
+                          </Badge>
+                        </div>
+                        <div className="flex items-center space-x-2 text-sm text-gray-500">
+                          <Clock className="h-4 w-4" />
+                          <span>{new Date(m.created_at).toLocaleString()}</span>
+                        </div>
+                      </div>
+
+                      {m.reports && (
+                        <div className="mb-3 p-3 bg-gray-50 rounded-md">
+                          <div className="flex items-center justify-between mb-2">
+                            <div className="flex items-center space-x-2">
+                              <MapPin className="h-4 w-4 text-gray-500" />
+                              <span className="font-medium">{m.reports.rooms.name} - Block {m.reports.rooms.blocks.name}</span>
+                            </div>
+                            <Badge className={
+                              m.reports.status === "pending"
+                                ? "bg-yellow-100 text-yellow-800"
+                                : m.reports.status === "in_progress"
+                                  ? "bg-blue-100 text-blue-800"
+                                  : m.reports.status === "solved"
+                                    ? "bg-green-100 text-green-800"
+                                    : "bg-gray-100 text-gray-800"
+                            }>
+                              {m.reports.status.replace("_", " ").toUpperCase()}
+                            </Badge>
+                          </div>
+                          <p className="text-sm text-gray-600">
+                            <strong>Issue Type:</strong> {m.reports.issue_type}
+                          </p>
+                          <p className="text-sm text-gray-600">
+                            <strong>Location:</strong> {m.reports.rooms.type} - Floor {m.reports.rooms.floor}
+                          </p>
+                        </div>
+                      )}
+
+                      <div className="mb-3">
+                        <p className="text-gray-700 whitespace-pre-wrap">{m.message}</p>
+                      </div>
+
+                      {m.status === "sent" && (
+                        <div className="flex justify-end">
+                          <Button size="sm" variant="outline" onClick={() => markMessageAsRead(m.id)} disabled={loading}>
+                            {loading ? "Marking..." : "Mark as Read"}
+                          </Button>
+                        </div>
+                      )}
                     </div>
                   ))
                 )}

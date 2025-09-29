@@ -15,12 +15,14 @@ export default function LoginPage() {
   const [username, setUsername] = useState("")
   const [password, setPassword] = useState("")
   const [loading, setLoading] = useState(false)
+  const [error, setError] = useState<string | null>(null)
   const router = useRouter()
   const { toast } = useToast()
 
   const handleLogin = async (e: React.FormEvent) => {
     e.preventDefault()
     setLoading(true)
+    setError(null)
 
     try {
       const user = await signIn(username, password)
@@ -47,18 +49,10 @@ export default function LoginPage() {
             break
         }
       } else {
-        toast({
-          title: "Login failed",
-          description: "Invalid username or password",
-          variant: "destructive",
-        })
+        setError("Invalid username or password")
       }
     } catch (error) {
-      toast({
-        title: "Error",
-        description: "An error occurred during login",
-        variant: "destructive",
-      })
+      setError("An error occurred during login")
     } finally {
       setLoading(false)
     }
@@ -95,6 +89,9 @@ export default function LoginPage() {
                 placeholder="Enter your password"
               />
             </div>
+            {error && (
+              <p className="text-sm text-red-600" role="alert">{error}</p>
+            )}
             <Button type="submit" className="w-full" disabled={loading}>
               {loading ? "Signing in..." : "Sign In"}
             </Button>

@@ -8,6 +8,7 @@ import { LogOut, User } from "lucide-react"
 export function Navbar() {
   const router = useRouter()
   const user = getCurrentUser()
+  const canSignOut = !(user && (user.role === "controller" || user.role === "technician"))
 
   const handleSignOut = () => {
     signOut()
@@ -27,10 +28,12 @@ export function Navbar() {
               <span>{user?.username}</span>
               <span className="px-2 py-1 bg-blue-100 text-blue-800 rounded-full text-xs capitalize">{user?.role}</span>
             </div>
-            <Button variant="outline" size="sm" onClick={handleSignOut}>
-              <LogOut className="h-4 w-4 mr-2" />
-              Sign Out
-            </Button>
+            {canSignOut && (
+              <Button variant="outline" size="sm" onClick={handleSignOut}>
+                <LogOut className="h-4 w-4 mr-2" />
+                Sign Out
+              </Button>
+            )}
           </div>
         </div>
       </div>
