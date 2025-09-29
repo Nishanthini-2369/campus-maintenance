@@ -3,7 +3,6 @@ import { GeistSans } from 'geist/font/sans'
 import { GeistMono } from 'geist/font/mono'
 import { Analytics } from '@vercel/analytics/next'
 import './globals.css'
-import { PushRegister } from '@/components/push-register'
 
 export const metadata: Metadata = {
   title: 'v0 App',
@@ -26,7 +25,6 @@ export default function RootLayout({
       <body className={`font-sans ${GeistSans.variable} ${GeistMono.variable}`}>
         {children}
         <Analytics />
-        <PushRegister />
       </body>
     </html>
   )

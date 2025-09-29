@@ -50,6 +50,11 @@ export default function LoginPage() {
         }
       } else {
         setError("Invalid username or password")
+        toast({
+          title: "Incorrect Credentials",
+          description: "Please check your username and password.",
+          variant: "destructive",
+        })
       }
     } catch (error) {
       setError("An error occurred during login")
@@ -102,3 +107,4 @@ export default function LoginPage() {
     </div>
   )
 }
+
